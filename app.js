@@ -13,15 +13,14 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function load(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } }
 function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
-const todayStr = () => new Date().toLocaleDateString("zh-TW", {year:"numeric", month:"long", day:"numeric", weekday:"long"});
 
 /* ============ 1. AI 接入層 ============ */
 const PROVIDERS = {
-  anthropic: { label:"Claude", models:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"], web:true,
+  anthropic: { label:"Claude", models:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],
                hint:"預設 claude-opus-5-5。想省錢可改 claude-sonnet-5-5 或 claude-haiku-5-5。" },
   openai:    { label:"OpenAI", models:["gpt-4o-mini","gpt-4o"], url:"https://api.openai.com/v1/chat/completions",
                hint:"請填你的 OpenAI 帳號可以使用的模型名稱；如果出現「找不到模型」，請到 OpenAI 後台確認。" },
-  gemini:    { label:"Gemini", models:["gemini-3.5-flash-lite","gemini-3.6-flash","gemini-3.1-flash-lite"], web:true, url:"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+  gemini:    { label:"Gemini", models:["gemini-3.5-flash-lite","gemini-3.6-flash","gemini-3.1-flash-lite"], url:"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                hint:"使用 Gemini 的 OpenAI 相容介面；如果出現「找不到模型」，請到 Google AI Studio 確認模型名稱。" }
 };
 // Claude 新模型在被安全機制拒答時，可自動改由其他模型回答（server-side fallback）
@@ -50,13 +49,12 @@ async function httpError(res){
 /**
  * 統一的呼叫介面：所有功能都透過這個函式跟 AI 溝通。
  * system：系統提示詞；messages：[{role:"user"|"assistant", content:"..."}]
- * onText：有給就用串流，邊收邊回傳目前全文；webSearch：讓 Claude 上網搜尋
+ * onText：有給就用串流，邊收邊回傳目前全文
  */
-async function callAI({system, messages, onText, webSearch=false, effort, signal}){
+async function callAI({system, messages, onText, effort, signal}){
   if (!aiReady()) throw new AIError("nokey", "請先按右上角「設定」，輸入 API key。");
   try {
-    if (settings.provider === "anthropic") return await callClaude({system, messages, onText, webSearch, effort, signal});
-    if (settings.provider === "gemini" && webSearch) return await callGeminiSearch({system, messages, onText, signal});
+    if (settings.provider === "anthropic") return await callClaude({system, messages, onText, effort, signal});
     return await callOpenAICompatible({system, messages, onText, signal});
   } catch(e){
     if (e.name === "AbortError") throw new AIError("cancelled", "已停止");
@@ -65,7 +63,7 @@ async function callAI({system, messages, onText, webSearch=false, effort, signal
   }
 }
 
-async function callClaude({system, messages, onText, webSearch, effort, signal}){
+async function callClaude({system, messages, onText, effort, signal}){
   const model = modelOf();
   const headers = {
     "content-type":"application/json",
@@ -76,10 +74,9 @@ async function callClaude({system, messages, onText, webSearch, effort, signal})
   const body = { model, max_tokens: onText ? 32000 : 16000, system, messages };
   if (effort) body.output_config = { effort };
   if (CLAUDE_FALLBACK_MODELS.includes(model)){ headers["anthropic-beta"] = "server-side-fallback-2026-07-01"; body.fallbacks = "default"; }
-  if (webSearch) body.tools = [{ type:"web_search_20260209", name:"web_search", max_uses:8 }];
 
   // 串流模式（聊天、簡報、整理時顯示進度）
-  if (onText && !webSearch){
+  if (onText){
     const res = await fetch("https://api.anthropic.com/v1/messages", {method:"POST", headers, body:JSON.stringify({...body, stream:true}), signal});
     if (!res.ok) throw await httpError(res);
     let text = "", stop = null;
@@ -93,19 +90,12 @@ async function callClaude({system, messages, onText, webSearch, effort, signal})
     return text;
   }
 
-  // 一般模式（含網路搜尋；搜尋太久時 API 會回 pause_turn，要接著送）
-  let msgs = messages.slice(), out = "";
-  for (let round = 0; round < 5; round++){
-    const res = await fetch("https://api.anthropic.com/v1/messages", {method:"POST", headers, body:JSON.stringify({...body, messages:msgs}), signal});
-    if (!res.ok) throw await httpError(res);
-    const data = await res.json();
-    if (data.stop_reason === "refusal") throw new AIError("refused", "AI 拒絕回答這個內容，請換個說法。");
-    out += (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
-    if (data.stop_reason === "pause_turn"){ msgs = msgs.concat([{role:"assistant", content:data.content}]); continue; }
-    if (onText) onText(out);
-    return out;
-  }
-  return out;
+  // 一般模式
+  const res = await fetch("https://api.anthropic.com/v1/messages", {method:"POST", headers, body:JSON.stringify(body), signal});
+  if (!res.ok) throw await httpError(res);
+  const data = await res.json();
+  if (data.stop_reason === "refusal") throw new AIError("refused", "AI 拒絕回答這個內容，請換個說法。");
+  return (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
 }
 
 async function callOpenAICompatible({system, messages, onText, signal}){
@@ -128,33 +118,6 @@ async function callOpenAICompatible({system, messages, onText, signal}){
   if (!res.ok) throw await httpError(res);
   const data = await res.json();
   return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "";
-}
-
-async function callGeminiSearch({system, messages, onText, signal}){
-  const model = modelOf().replace(/^models\//, "");
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const headers = { "content-type":"application/json", "x-goog-api-key": settings.key };
-  const body = {
-    system_instruction: { parts: [{ text: system }] },
-    contents: messages.map(m => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }]
-    })),
-    tools: [{ google_search: {} }]
-  };
-  const res = await fetch(url, {method:"POST", headers, body:JSON.stringify(body), signal});
-  if (res.status === 429) throw new AIError("rate", "Gemini 的「上網搜尋」額度不足（免費方案通常不含或很少）。可以改用「貼上新聞」，或到 Google AI Studio 開啟帳單（Set up billing）後再試。");
-  if (!res.ok) throw await httpError(res);
-  const data = await res.json();
-  const cand = data.candidates && data.candidates[0];
-  if (!cand) throw new AIError("api", "Gemini 沒有回傳內容，請再試一次。");
-  if (cand.finishReason === "SAFETY" || cand.finishReason === "RECITATION"){
-    throw new AIError("refused", "AI 拒絕回答這個內容，請換個說法。");
-  }
-  const parts = (cand.content && cand.content.parts) || [];
-  const out = parts.filter(p => !p.thought && typeof p.text === "string").map(p => p.text).join("");
-  if (onText) onText(out);
-  return out;
 }
 
 // 讀取 Server-Sent Events 串流，每收到一筆 data 就呼叫 onData
@@ -238,21 +201,6 @@ function startBusy(label){
 function endBusy(msg, isErr){ clearInterval(tick); const sec = state.busy ? Math.round((Date.now() - state.busy.t0) / 1000) : 0; state.busy = null; ctl = null; if (msg != null){ state.msg = msg.replace("{sec}", sec); state.msgErr = !!isErr; } render(); }
 function errMsg(e){ return (e && e.code === "cancelled") ? "已停止。" : "⚠ " + ((e && e.message) || "發生錯誤，請再試一次。"); }
 
-// 功能 A：抓今日新聞（Claude 網路搜尋）
-async function runFetch(){
-  if (state.busy) return;
-  if (!PROVIDERS[settings.provider].web){ state.msg = "⚠ 上網抓新聞目前僅支援 Claude 與 Gemini。OpenAI 請用「貼上新聞」，或直接整理內建範例。"; state.msgErr = true; render(); return; }
-  const signal = startBusy(`${PROVIDERS[settings.provider].label} 正在上網搜尋今天的一般、財經、體育新聞`);
-  try {
-    const text = await callAI({system:P("fetch"), messages:[{role:"user", content:`今天是 ${todayStr()}。請搜尋並整理今天的一般、財經、體育新聞。`}], webSearch:true, effort:"medium", signal});
-    const arr = parseJSON(text);
-    if (!Array.isArray(arr) || !arr.length) throw new AIError("json", "沒有抓到新聞，請再試一次。");
-    const n = useFetched(arr);
-    endBusy(null);
-    await runOrganize(`抓到 ${n} 則今日新聞。`);
-  } catch(e){ endBusy(errMsg(e), true); }
-}
-
 // 用抓到的新聞取代目前清單（保留使用者自己貼的），回傳則數
 function useFetched(arr){
   const mine = items.filter(x => x.mine);
@@ -266,7 +214,7 @@ function useFetched(arr){
   return fetched.length;
 }
 
-// 功能 A2：免費抓新聞（Google 新聞 RSS，不用 AI 的上網搜尋額度）
+// 功能 A：抓今日新聞（Google 新聞 RSS）
 const RSS_FEEDS = [
   {cat:"一般", url:"https://news.google.com/rss?hl=zh-TW&gl=TW&ceid=TW:zh-Hant"},
   {cat:"財經", url:"https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant"},
@@ -421,9 +369,6 @@ function renderTop(){
   const el = $("aiState");
   if (aiReady()){ el.className = "ai-state on"; el.textContent = `AI：${PROVIDERS[settings.provider].label}・${modelOf()}`; }
   else { el.className = "ai-state off"; el.textContent = "尚未設定 API key"; }
-  const canWeb = !!PROVIDERS[settings.provider].web;
-  $("fetchBtn").disabled = !!state.busy || !canWeb;
-  $("fetchBtn").title = canWeb ? `讓 ${PROVIDERS[settings.provider].label} 上網搜尋今天的新聞` : "只有 Claude 與 Gemini 支援上網搜尋";
   $("aiBtn").disabled = !!state.busy;
   $("rssBtn").disabled = !!state.busy;
   $("digestBtn").disabled = !state.events.length;
@@ -446,7 +391,7 @@ function renderStatus(){
   } else if (state.msg){
     parts.push(`<span><strong>${esc(state.msg)}</strong></span>`);
   } else if (state.origin === "sample"){
-    parts.push(`<span>目前是<strong>內建範例</strong>（${SAMPLE_DATE} 的 ${items.length} 則真實新聞標題，已預先整理）。${aiReady() ? (PROVIDERS[settings.provider].web ? "按「🌐 抓今日新聞」取得今天的新聞，或按「AI 整理」重新分析範例。" : "按「AI 整理」讓 AI 重新分析，或「貼上新聞」加入今天的新聞。") : "到右上角「設定」輸入 API key 就能使用 AI 功能。"}</span>`);
+    parts.push(`<span>目前是<strong>內建範例</strong>（${SAMPLE_DATE} 的 ${items.length} 則真實新聞標題，已預先整理）。${aiReady() ? "按「📰 抓今日新聞」取得今天的新聞，或按「AI 整理」重新分析範例。" : "到右上角「設定」輸入 API key 就能使用 AI 功能。"}</span>`);
   }
   if (state.unsorted && !state.busy) parts.push(`<span>有 <strong>${state.unsorted}</strong> 則你貼上的新聞還沒整理，按「AI 整理」。</span>`);
   if (prefs.easy) parts.push(`<span class="pill">AI 記住了：你偏好淺白說明<button data-act="uneasy" type="button" aria-label="取消淺白偏好">✕</button></span>`);
@@ -570,7 +515,6 @@ $("catTabs").onclick = e => { const b = e.target.closest("[data-cat]"); if (!b) 
 $("tabEvents").onclick = () => { state.view = "events"; render(); };
 $("tabRaw").onclick = () => { state.view = "raw"; render(); };
 $("onlyFollow").onchange = e => { state.onlyFollow = e.target.checked; state.sel = null; render(); };
-$("fetchBtn").onclick = runFetch;
 $("rssBtn").onclick = runRssFetch;
 $("aiBtn").onclick = () => runOrganize();
 $("pasteBtn").onclick = () => { $("pastePanel").hidden = !$("pastePanel").hidden; if (!$("pastePanel").hidden) $("pasteText").focus(); };
