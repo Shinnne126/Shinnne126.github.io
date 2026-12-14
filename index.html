@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>新聞拼圖</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 31 31'><rect width='9' height='9' rx='2' fill='%231D6B58'/><rect x='11' width='9' height='9' rx='2' fill='%233B4FC4'/><rect x='22' width='9' height='9' rx='2' fill='%231D6B58'/><rect y='11' width='9' height='9' rx='2' fill='%23B4530A'/><rect x='11' y='11' width='9' height='9' rx='2' fill='%231D6B58'/><rect x='22' y='11' width='9' height='9' rx='2' fill='%230F766E'/><rect y='22' width='9' height='9' rx='2' fill='%231D6B58'/><rect x='11' y='22' width='9' height='9' rx='2' fill='%231D6B58'/><rect x='22' y='22' width='9' height='9' rx='2' fill='%231D6B58' fill-opacity='.25'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap">
@@ -35,8 +34,7 @@
     </div>
     <label class="toggle"><input type="checkbox" id="onlyFollow"> 只看追蹤</label>
     <div class="actions">
-      <!--<button class="btn" id="fetchBtn" type="button" title="讓 AI 上網搜尋今天的新聞">🌐 抓今日新聞</button>-->
-      <button class="btn" id="rssBtn" type="button" title="從 Google 新聞 RSS 免費抓標題，再交給 AI 整理（不用 AI 上網搜尋額度）">🌐 抓今日新聞</button>
+      <button class="btn" id="rssBtn" type="button" title="從 Google 新聞 RSS 抓今天的標題，再交給 AI 整理">📰 抓今日新聞</button>
       <button class="btn" id="pasteBtn" type="button">貼上新聞</button>
       <button class="btn" id="aiBtn" type="button">AI 整理</button>
       <button class="btn primary" id="digestBtn" type="button">📨 今日簡報</button>
@@ -90,9 +88,9 @@
       <div class="field">
         <label for="provider">AI 提供者</label>
         <select id="provider">
-          <option value="anthropic">Claude（Anthropic）— 可上網抓新聞</option>
+          <option value="anthropic">Claude（Anthropic）</option>
           <option value="openai">OpenAI（ChatGPT）</option>
-          <option value="gemini">Google Gemini — 可上網抓新聞</option>
+          <option value="gemini">Google Gemini</option>
         </select>
       </div>
       <div class="field">
